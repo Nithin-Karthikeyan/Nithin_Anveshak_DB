@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from notion_columns import BillsColumns, MembersColumns
+from notion_columns import BillsColumns, ContributorsColumns, MembersColumns
 
 os.environ.setdefault("NOTION_API_KEY", "test-notion-key")
 os.environ.setdefault("MEMBERS_DB_ID", "members_db_id")
@@ -29,6 +29,8 @@ class FakeNotion:
     def __init__(self):
         self.member_pages = []
         self.bill_pages = []
+        self.contribution_pages = []
+        self.page_size = None
         self.created_page_id = "created-page-id"
         self.error = None
         self.calls = {"create": [], "update": [], "request": []}
@@ -36,15 +38,32 @@ class FakeNotion:
     def query_database(self, database_id, **body):
         return self.request(path=f"databases/{database_id}/query", method="POST", body=body)
 
+    def _paginate(self, pages, body):
+        if not self.page_size:
+            return {"results": pages, "has_more": False, "next_cursor": None}
+        start = int((body or {}).get("start_cursor", 0))
+        chunk = pages[start : start + self.page_size]
+        next_idx = start + self.page_size
+        has_more = next_idx < len(pages)
+        return {
+            "results": chunk,
+            "has_more": has_more,
+            "next_cursor": str(next_idx) if has_more else None,
+        }
+
     def request(self, *, path, method, body=None, **kwargs):
         self.calls["request"].append({"path": path, "method": method, "body": body})
         if self.error:
             raise self.error
         if MEMBERS_DB_ID in path:
-            return {"results": self._filter_pages(self.member_pages, body, MembersColumns.NAME)}
+            filtered = self._filter_pages(self.member_pages, body, MembersColumns.NAME)
+            return self._paginate(filtered, body)
         if BILLS_DB_ID in path:
-            return {"results": self._filter_pages(self.bill_pages, body, BillsColumns.INVOICE_NO)}
-        return {"results": []}
+            filtered = self._filter_pages(self.bill_pages, body, BillsColumns.INVOICE_NO)
+            return self._paginate(filtered, body)
+        if CONTRIBUTIONS_DB_ID in path:
+            return self._paginate(self.contribution_pages, body)
+        return {"results": [], "has_more": False, "next_cursor": None}
 
     @staticmethod
     def _filter_pages(pages, body, property_name):
@@ -82,10 +101,40 @@ def member_page(page_id, name):
     }
 
 
-def bill_page(page_id, invoice_no):
+def bill_page(
+    page_id,
+    invoice_no,
+    *,
+    date=None,
+    total_amount=None,
+    description=None,
+    gst=False,
+    link=None,
+):
+    props = {
+        BillsColumns.INVOICE_NO: {"title": [{"text": {"content": invoice_no}}]},
+        BillsColumns.GST: {"checkbox": gst},
+        BillsColumns.DATE: {"date": {"start": date} if date else None},
+        BillsColumns.TOTAL_AMOUNT: {"number": total_amount},
+        BillsColumns.DESCRIPTION: {
+            "rich_text": [{"text": {"content": description}}] if description else []
+        },
+        BillsColumns.LINK: {"url": link},
+    }
+    return {"id": page_id, "properties": props}
+
+
+def contribution_page(page_id, bill_id, member_id, amount, serial_no=""):
     return {
         "id": page_id,
-        "properties": {BillsColumns.INVOICE_NO: {"title": [{"text": {"content": invoice_no}}]}},
+        "properties": {
+            ContributorsColumns.BILL: {"relation": [{"id": bill_id}] if bill_id else []},
+            ContributorsColumns.CONTRIBUTOR: {"relation": [{"id": member_id}] if member_id else []},
+            ContributorsColumns.AMOUNT: {"number": amount},
+            ContributorsColumns.SERIAL_NO: {
+                "title": [{"text": {"content": serial_no}}] if serial_no else []
+            },
+        },
     }
 
 
