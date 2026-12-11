@@ -9,8 +9,6 @@
   const tabButtons = Array.from(tabsContainer.querySelectorAll(".tab-button"));
   const panels = {
     bills: $("tab-bills"),
-    pocs: $("tab-pocs"),
-    about: $("tab-about"),
   };
 
   // ---- Bill form ----

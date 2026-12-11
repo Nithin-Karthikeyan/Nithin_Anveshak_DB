@@ -229,27 +229,6 @@
     padding: 2rem 1rem;
   }
 
-  .placeholder-tab {
-    max-width: 800px;
-    margin: 0 auto;
-    padding: 4rem 2rem;
-    text-align: center;
-    background: var(--surface);
-    backdrop-filter: blur(10px);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-  }
-
-  .placeholder-tab h2 {
-    color: var(--accent-silver);
-    margin-bottom: 1rem;
-  }
-
-  .placeholder-tab p {
-    color: var(--text-dim);
-    font-size: 1.1rem;
-  }
-
   .tab-navigation {
     background: var(--surface);
     backdrop-filter: blur(10px);
