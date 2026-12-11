@@ -64,6 +64,118 @@ def query_database(database_id: str, **body: Any) -> Any:
     return notion.request(path=f"databases/{database_id}/query", method="POST", body=body)
 
 
+def query_all_pages(database_id: str, **body: Any) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    cursor: str | None = None
+    while True:
+        req_body = dict(body)
+        if cursor:
+            req_body["start_cursor"] = cursor
+        response = query_database(database_id, **req_body)
+        results.extend(response.get("results", []))
+        if not response.get("has_more") or not response.get("next_cursor"):
+            break
+        cursor = response["next_cursor"]
+    return results
+
+
+def _extract_text(items: list[dict[str, Any]] | None) -> str:
+    if not items:
+        return ""
+    parts = []
+    for item in items:
+        text = item.get("plain_text")
+        if text is None:
+            text = (item.get("text") or {}).get("content", "")
+        parts.append(text)
+    return "".join(parts)
+
+
+# Get all bills joined with their contributors from Notion
+@app.get("/api/bills")
+def get_bills():
+    try:
+        member_pages = query_all_pages(os.getenv("MEMBERS_DB_ID"))
+        member_map: dict[str, str] = {}
+        for page in member_pages:
+            title = page.get("properties", {}).get(MembersColumns.NAME, {}).get("title")
+            member_map[page["id"]] = _extract_text(title) or "Unnamed"
+
+        contribution_pages = query_all_pages(os.getenv("NOTION_CONTRIBUTIONS_DB_ID"))
+        contributions_by_bill: dict[str, list[dict[str, Any]]] = {}
+        for page in contribution_pages:
+            props = page.get("properties", {})
+            bill_rel = props.get(ContributorsColumns.BILL, {}).get("relation") or []
+            if not bill_rel:
+                continue
+            member_rel = props.get(ContributorsColumns.CONTRIBUTOR, {}).get("relation") or []
+            serial_title = props.get(ContributorsColumns.SERIAL_NO, {}).get("title")
+            amount = props.get(ContributorsColumns.AMOUNT, {}).get("number")
+            amount_val = float(amount) if amount is not None else 0.0
+
+            if member_rel:
+                member_names = [
+                    member_map.get(rel.get("id", ""), "")
+                    or _extract_text(serial_title)
+                    or "Unknown"
+                    for rel in member_rel
+                ]
+                if len(member_names) == 1:
+                    entries = [{"name": member_names[0], "amount": amount_val}]
+                else:
+                    n = len(member_names)
+                    base_share = round(amount_val / n, 2)
+                    shares = [base_share] * (n - 1)
+                    shares.append(round(amount_val - sum(shares), 2))
+                    entries = [
+                        {"name": name, "amount": share} for name, share in zip(member_names, shares)
+                    ]
+            else:
+                contributor_name = _extract_text(serial_title) or "Unknown"
+                entries = [{"name": contributor_name, "amount": amount_val}]
+
+            for rel in bill_rel:
+                bill_id = rel.get("id")
+                if bill_id:
+                    contributions_by_bill.setdefault(bill_id, []).extend(entries)
+
+        bill_pages = query_all_pages(os.getenv("NOTION_DB_BILLS_ID"))
+        bills = []
+        for page in bill_pages:
+            props = page.get("properties", {})
+            invoice_no = _extract_text(props.get(BillsColumns.INVOICE_NO, {}).get("title"))
+            date_prop = props.get(BillsColumns.DATE, {}).get("date") or {}
+            total_amount = props.get(BillsColumns.TOTAL_AMOUNT, {}).get("number")
+            description = _extract_text(props.get(BillsColumns.DESCRIPTION, {}).get("rich_text"))
+            gst = bool(props.get(BillsColumns.GST, {}).get("checkbox", False))
+            link = props.get(BillsColumns.LINK, {}).get("url") or ""
+
+            bills.append(
+                {
+                    "id": page["id"],
+                    "invoice_number": invoice_no,
+                    "date": date_prop.get("start") or "",
+                    "total_amount": float(total_amount) if total_amount is not None else 0.0,
+                    "description": description,
+                    "gst": gst,
+                    "link": link,
+                    "contributors": contributions_by_bill.get(page["id"], []),
+                }
+            )
+
+        bills.sort(key=lambda b: b["date"] or "", reverse=True)
+        return bills
+    except Exception as error:
+        return JSONResponse(
+            status_code=500,
+            content={
+                "error": getattr(error, "message", None) or str(error),
+                "code": getattr(error, "code", None),
+                "status": getattr(error, "status", None),
+            },
+        )
+
+
 # Get the 'Members' Database from Notion to display in Contributors selection
 @app.get("/api/members")
 def get_members():

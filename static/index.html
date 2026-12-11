@@ -18,7 +18,8 @@
           </h1>
 
           <div class="tabs-container" id="tabs-container">
-            <button type="button" class="tab-button active" data-tab="bills">Bills</button>
+            <button type="button" class="tab-button active" data-tab="bills">Upload Bill</button>
+            <button type="button" class="tab-button" data-tab="view-bills">View Bills</button>
           </div>
 
           <button type="button" class="hamburger" id="hamburger" aria-label="Toggle menu" aria-expanded="false">
@@ -88,11 +89,11 @@
                     </div>
                     <div class="calendar-popup hidden" id="calendar-popup">
                       <div class="calendar-header">
-                        <button type="button" class="calendar-nav" id="cal-prev">‹</button>
-                        <div class="calendar-month-label" id="cal-month"></div>
-                        <button type="button" class="calendar-nav" id="cal-next">›</button>
+                        <button type="button" class="calendar-nav cal-prev" id="cal-prev">‹</button>
+                        <div class="calendar-month-label cal-month" id="cal-month"></div>
+                        <button type="button" class="calendar-nav cal-next" id="cal-next">›</button>
                       </div>
-                      <div class="calendar-grid" id="cal-grid"></div>
+                      <div class="calendar-grid cal-grid" id="cal-grid"></div>
                     </div>
                   </div>
                   <p class="hint-text">Put date as given in the invoice</p>
@@ -138,6 +139,152 @@
             </form>
           </div>
         </section>
+
+        <section id="tab-view-bills" class="tab-panel hidden">
+          <div class="view-bills-tab">
+            <div class="view-bills-header">
+              <div>
+                <h2>View Bills</h2>
+                <p class="tab-description">Browse, search, and filter uploaded bills</p>
+              </div>
+              <button type="button" class="refresh-btn" id="refresh-bills-btn">↻ Refresh</button>
+            </div>
+
+            <div class="bills-summary-strip">
+              <div class="summary-card">
+                <span class="summary-label">Matching Bills</span>
+                <strong class="summary-value" id="summary-count">0</strong>
+              </div>
+              <div class="summary-card">
+                <span class="summary-label">Total Amount</span>
+                <strong class="summary-value summary-amount" id="summary-total">₹0.00</strong>
+              </div>
+            </div>
+
+            <div class="bills-filter-section">
+              <div class="filter-header">
+                <h3>Filters</h3>
+                <button type="button" class="reset-filters-btn" id="reset-filters-btn">
+                  Reset Filters
+                </button>
+              </div>
+
+              <div class="filter-grid">
+                <div class="filter-group filter-group-wide">
+                  <label class="form-label" for="filter-keyword">Keyword</label>
+                  <input
+                    type="text"
+                    id="filter-keyword"
+                    placeholder="Search description or invoice no..."
+                  />
+                </div>
+
+                <div class="filter-group">
+                  <label class="form-label" for="filter-contributor">Contributor</label>
+                  <select id="filter-contributor">
+                    <option value="">All Contributors</option>
+                  </select>
+                </div>
+
+                <div class="filter-group">
+                  <label class="form-label" for="filter-gst">GST</label>
+                  <select id="filter-gst">
+                    <option value="">All</option>
+                    <option value="yes">GST Included</option>
+                    <option value="no">No GST</option>
+                  </select>
+                </div>
+
+                <div class="filter-group">
+                  <label class="form-label" for="filter-min-amount">Min Amount (₹)</label>
+                  <input type="number" id="filter-min-amount" value="0" placeholder="0" step="0.01" min="0" />
+                </div>
+
+                <div class="filter-group">
+                  <label class="form-label" for="filter-max-amount">Max Amount (₹)</label>
+                  <input type="number" id="filter-max-amount" placeholder="Enter" step="0.01" min="0" />
+                </div>
+
+                <div class="filter-group">
+                  <label class="form-label" for="filter-date-from">Invoice Date From</label>
+                  <div class="date-picker" id="filter-date-from-picker">
+                    <div class="date-input-wrap">
+                      <input type="date" id="filter-date-from" class="date-input" />
+                      <button type="button" class="calendar-toggle" aria-label="Open calendar">
+                        📅
+                      </button>
+                    </div>
+                    <div class="calendar-popup hidden">
+                      <div class="calendar-header">
+                        <button type="button" class="calendar-nav cal-prev">‹</button>
+                        <div class="calendar-month-label cal-month"></div>
+                        <button type="button" class="calendar-nav cal-next">›</button>
+                      </div>
+                      <div class="calendar-grid cal-grid"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="filter-group">
+                  <label class="form-label" for="filter-date-to">Invoice Date To</label>
+                  <div class="date-picker" id="filter-date-to-picker">
+                    <div class="date-input-wrap">
+                      <input type="date" id="filter-date-to" class="date-input" />
+                      <button type="button" class="calendar-toggle" aria-label="Open calendar">
+                        📅
+                      </button>
+                    </div>
+                    <div class="calendar-popup calendar-popup-align-right hidden">
+                      <div class="calendar-header">
+                        <button type="button" class="calendar-nav cal-prev">‹</button>
+                        <div class="calendar-month-label cal-month"></div>
+                        <button type="button" class="calendar-nav cal-next">›</button>
+                      </div>
+                      <div class="calendar-grid cal-grid"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="filter-group">
+                  <label class="form-label" for="filter-sort">Sort By</label>
+                  <select id="filter-sort">
+                    <option value="date-desc">Date (Newest First)</option>
+                    <option value="date-asc">Date (Oldest First)</option>
+                    <option value="amount-desc">Amount (High → Low)</option>
+                    <option value="amount-asc">Amount (Low → High)</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="error-message hidden" id="bills-error"></div>
+
+            <div class="bills-status-box hidden" id="bills-loading">
+              Loading bills from Notion...
+            </div>
+
+            <div class="bills-status-box hidden" id="bills-empty">
+              No bills match the current filters.
+            </div>
+
+            <div class="bills-table-wrapper hidden" id="bills-table-wrapper">
+              <table class="bills-table">
+                <thead>
+                  <tr>
+                    <th>Invoice No.</th>
+                    <th>Invoice Date</th>
+                    <th>Description</th>
+                    <th class="col-amount">Total Bill Amt</th>
+                    <th>GST</th>
+                    <th>Contributor Split</th>
+                    <th class="col-action">Bill</th>
+                  </tr>
+                </thead>
+                <tbody id="bills-table-body"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
       </main>
     </div>
 
@@ -149,6 +296,32 @@
         <div class="modal-actions">
           <button type="button" class="modal-cancel-btn" id="modal-cancel">Cancel</button>
           <button type="button" class="modal-confirm-btn" id="modal-confirm">Confirm &amp; Submit</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-overlay hidden" id="bill-detail-modal">
+      <div
+        class="modal bill-detail-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="bill-detail-title"
+      >
+        <h2 id="bill-detail-title">Bill Details</h2>
+        <p class="modal-sub" id="bill-detail-sub"></p>
+        <div class="modal-summary" id="bill-detail-summary"></div>
+        <div class="bill-detail-preview hidden" id="bill-detail-preview"></div>
+        <div class="modal-actions">
+          <button type="button" class="modal-cancel-btn" id="bill-detail-close">Close</button>
+          <a
+            href="#"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="modal-open-link hidden"
+            id="bill-detail-open"
+          >
+            Open Bill File ↗
+          </a>
         </div>
       </div>
     </div>

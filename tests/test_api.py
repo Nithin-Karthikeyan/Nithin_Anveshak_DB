@@ -1,4 +1,11 @@
-from conftest import BILLS_DB_ID, CONTRIBUTIONS_DB_ID, FakeNotionError, bill_page, member_page
+from conftest import (
+    BILLS_DB_ID,
+    CONTRIBUTIONS_DB_ID,
+    FakeNotionError,
+    bill_page,
+    contribution_page,
+    member_page,
+)
 from notion_columns import BillsColumns, ContributorsColumns
 
 
@@ -347,6 +354,223 @@ def test_submission_flow_rollback_when_contributors_fail(client, fake_notion):
     ]
 
 
+# ---- GET /api/bills ----
+
+
+def test_get_bills_joins_contributors_and_sorts_newest_first(client, fake_notion):
+    fake_notion.member_pages = [
+        member_page("mem-1", "Alice"),
+        member_page("mem-2", "Bob"),
+    ]
+    fake_notion.bill_pages = [
+        bill_page(
+            "bill-1",
+            "INV-001",
+            date="2024-01-10",
+            total_amount=500.0,
+            description="Robu sensors",
+            gst=True,
+            link="https://img.example.com/1.png",
+        ),
+        bill_page(
+            "bill-2",
+            "INV-002",
+            date="2024-02-20",
+            total_amount=1200.0,
+            description="PCB fab",
+            gst=False,
+            link="https://img.example.com/2.pdf",
+        ),
+    ]
+    fake_notion.contribution_pages = [
+        contribution_page("c-1", "bill-1", "mem-1", 300.0, "Alice"),
+        contribution_page("c-2", "bill-1", "mem-2", 200.0, "Bob"),
+        contribution_page("c-3", "bill-2", "mem-1", 1200.0, "Alice"),
+    ]
+
+    res = client.get("/api/bills")
+
+    assert res.status_code == 200
+    assert res.json() == [
+        {
+            "id": "bill-2",
+            "invoice_number": "INV-002",
+            "date": "2024-02-20",
+            "total_amount": 1200.0,
+            "description": "PCB fab",
+            "gst": False,
+            "link": "https://img.example.com/2.pdf",
+            "contributors": [{"name": "Alice", "amount": 1200.0}],
+        },
+        {
+            "id": "bill-1",
+            "invoice_number": "INV-001",
+            "date": "2024-01-10",
+            "total_amount": 500.0,
+            "description": "Robu sensors",
+            "gst": True,
+            "link": "https://img.example.com/1.png",
+            "contributors": [
+                {"name": "Alice", "amount": 300.0},
+                {"name": "Bob", "amount": 200.0},
+            ],
+        },
+    ]
+
+
+def test_get_bills_handles_pagination_and_missing_optional_fields(client, fake_notion):
+    fake_notion.page_size = 1
+    fake_notion.member_pages = [member_page("mem-1", "Alice")]
+    fake_notion.bill_pages = [
+        bill_page("bill-1", "INV-1", date="2024-01-01", total_amount=100.0),
+        bill_page("bill-2", "INV-2"),
+    ]
+    fake_notion.contribution_pages = [
+        contribution_page("c-1", "bill-1", None, 100.0, serial_no="Fallback Name"),
+    ]
+
+    res = client.get("/api/bills")
+
+    assert res.status_code == 200
+    data = res.json()
+    assert len(data) == 2
+    assert data[0]["invoice_number"] == "INV-1"
+    assert data[0]["contributors"] == [{"name": "Fallback Name", "amount": 100.0}]
+    assert data[1] == {
+        "id": "bill-2",
+        "invoice_number": "INV-2",
+        "date": "",
+        "total_amount": 0.0,
+        "description": "",
+        "gst": False,
+        "link": "",
+        "contributors": [],
+    }
+
+
+def test_get_bills_notion_error(client, fake_notion):
+    fake_notion.error = FakeNotionError("token expired", code="unauthorized", status=401)
+
+    res = client.get("/api/bills")
+
+    assert res.status_code == 500
+    assert res.json() == {"error": "token expired", "code": "unauthorized", "status": 401}
+
+
+def test_add_contributors_multiple_creates_one_row_per_contributor(client, fake_notion):
+    fake_notion.bill_pages = [bill_page("bill-multi", "INV-2026-102")]
+    fake_notion.member_pages = [
+        member_page("mem-1", "Meera Iyer"),
+        member_page("mem-2", "Diya Nair"),
+        member_page("mem-3", "Rohan Verma"),
+    ]
+
+    res = client.post(
+        "/api/add-contributors",
+        json={
+            "invoice_number": "INV-2026-102",
+            "contributors": [
+                {"name": "Meera Iyer", "amount": 600.0},
+                {"name": "Diya Nair", "amount": 600.0},
+                {"name": "Rohan Verma", "amount": 600.0},
+            ],
+        },
+    )
+
+    assert res.status_code == 200
+    data = res.json()
+    assert data["success"] is True
+    assert len(data["created"]) == 3
+    assert "errors" not in data
+
+    creates = fake_notion.calls["create"]
+    assert len(creates) == 3
+    for call, expected_mem_id, expected_name in zip(
+        creates,
+        ["mem-1", "mem-2", "mem-3"],
+        ["Meera Iyer", "Diya Nair", "Rohan Verma"],
+    ):
+        assert call["parent"] == {"database_id": CONTRIBUTIONS_DB_ID}
+        props = call["properties"]
+        assert props[ContributorsColumns.BILL] == {"relation": [{"id": "bill-multi"}]}
+        assert props[ContributorsColumns.CONTRIBUTOR] == {"relation": [{"id": expected_mem_id}]}
+        assert props[ContributorsColumns.AMOUNT] == {"number": 600.0}
+        assert props[ContributorsColumns.SERIAL_NO] == {
+            "title": [{"text": {"content": expected_name}}]
+        }
+
+
+def test_get_bills_multiple_contributor_rows_and_ignores_unlinked(client, fake_notion):
+    fake_notion.member_pages = [
+        member_page("mem-1", "Aarav Sharma"),
+        member_page("mem-2", "Karthik Rao"),
+        member_page("mem-3", "Meera Iyer"),
+    ]
+    fake_notion.bill_pages = [
+        bill_page(
+            "bill-105",
+            "INV-2026-105",
+            date="2026-09-18",
+            total_amount=7000.0,
+            description="LiPo 6S Battery Pack",
+            gst=True,
+        ),
+    ]
+    fake_notion.contribution_pages = [
+        contribution_page("c-1", "bill-105", "mem-1", 2500.0, "Aarav Sharma"),
+        contribution_page("c-2", "bill-105", "mem-2", 2000.0, "Karthik Rao"),
+        contribution_page("c-3", "bill-105", "mem-3", 2500.0, "Meera Iyer"),
+        contribution_page("c-orphan", None, "mem-1", 999.0, "Aarav Sharma"),
+    ]
+
+    res = client.get("/api/bills")
+
+    assert res.status_code == 200
+    data = res.json()
+    assert len(data) == 1
+    assert data[0]["total_amount"] == 7000.0
+    assert data[0]["contributors"] == [
+        {"name": "Aarav Sharma", "amount": 2500.0},
+        {"name": "Karthik Rao", "amount": 2000.0},
+        {"name": "Meera Iyer", "amount": 2500.0},
+    ]
+
+
+def test_get_bills_defensive_multi_member_contribution_row(client, fake_notion):
+    fake_notion.member_pages = [
+        member_page("mem-1", "Rohan Verma"),
+        member_page("mem-2", "Diya Nair"),
+        member_page("mem-3", "Meera Iyer"),
+    ]
+    fake_notion.bill_pages = [
+        bill_page("bill-legacy", "INV-LEGACY", date="2026-12-01", total_amount=100.0),
+    ]
+    fake_notion.contribution_pages = [
+        {
+            "id": "c-legacy",
+            "properties": {
+                ContributorsColumns.BILL: {"relation": [{"id": "bill-legacy"}]},
+                ContributorsColumns.CONTRIBUTOR: {
+                    "relation": [{"id": "mem-1"}, {"id": "mem-2"}, {"id": "mem-3"}]
+                },
+                ContributorsColumns.AMOUNT: {"number": 100.0},
+                ContributorsColumns.SERIAL_NO: {"title": [{"text": {"content": "INV-LEGACY"}}]},
+            },
+        }
+    ]
+
+    res = client.get("/api/bills")
+
+    assert res.status_code == 200
+    contributors = res.json()[0]["contributors"]
+    assert contributors == [
+        {"name": "Rohan Verma", "amount": 33.33},
+        {"name": "Diya Nair", "amount": 33.33},
+        {"name": "Meera Iyer", "amount": 33.34},
+    ]
+    assert round(sum(c["amount"] for c in contributors), 2) == 100.0
+
+
 # ---- Static frontend serving ----
 
 
@@ -356,6 +580,9 @@ def test_index_served(client):
     assert res.status_code == 200
     assert "text/html" in res.headers["content-type"]
     assert "Anveshak DB" in res.text
+    assert "Total Bill Amt" in res.text
+    assert "Contributor Split" in res.text
+    assert 'id="bill-detail-modal"' in res.text
 
 
 def test_built_css_served(client):
